@@ -35,7 +35,6 @@
     .panel { margin-top: 32px; border-top: 1px dashed #e8e8e8; padding-top: 24px; }
     .panel-title { font-size: 15px; font-weight: 600; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; }
     
-    /* 筛选器样式 */
     .filter-group { display: flex; align-items: center; gap: 12px; }
     .filter-select { width: auto; padding: 6px 28px 6px 12px; font-size: 13px; margin: 0; border-radius: 6px; cursor: pointer; background-color: #fafafa; }
     
@@ -59,7 +58,6 @@
     .record-right .name { color: #1677ff; font-weight: 600; font-size: 15px; }
     .record-right .phone { color: #8c8c8c; font-size: 13px; letter-spacing: 0.5px; }
 
-    /* 🌟 新增：操作按钮和状态展示区域样式 */
     .action-btns { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; width: 100%; }
     .btn-action { padding: 6px 12px; font-size: 12px; border-radius: 4px; cursor: pointer; transition: all 0.2s; width: 100%; white-space: nowrap; }
     .btn-status { background: #e6f4ff; color: #0958d9; border: 1px solid #91caff; }
@@ -75,13 +73,23 @@
     .hint { margin-top: 6px; font-size: 13px; color: #fa8c16; display: none; }
     .hint.show { display: block; }
 
-    /* 🌟 新增：弹窗样式 */
+    /* 🌟 待填写状态徽章 */
+    .badge-pending { display: inline-block; background: #fff2e8; color: #fa541c; border: 1px solid #ffbb96; padding: 1px 8px; border-radius: 4px; font-size: 11px; margin-left: 8px; font-weight: normal; }
+
+    /* 弹窗样式 */
     .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); justify-content: center; align-items: center; z-index: 1000; }
     .modal-content { background: #fff; padding: 24px; border-radius: 8px; width: 90%; max-width: 400px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
     .modal h3 { margin-top: 0; font-size: 18px; margin-bottom: 16px; color: #333; }
     .modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
     .btn-modal-cancel { background: #fff; color: #555; border: 1px solid #d9d9d9; padding: 8px 16px; border-radius: 6px; cursor: pointer; width: auto; margin-top: 0; font-size: 14px;}
     .btn-modal-submit { background: #1677ff; color: #fff; border: 1px solid #1677ff; padding: 8px 16px; border-radius: 6px; cursor: pointer; width: auto; margin-top: 0; font-size: 14px;}
+
+    /* 🌟 弹窗内错误提示 */
+    .modal-error { color: #cf1322; background: #fff1f0; border: 1px solid #ffccc7; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; display: none; }
+    .modal-error.show { display: block; }
+
+    /* 🌟 必填星号 */
+    .required-mark { color: #cf1322; margin-left: 2px; }
   </style>
 </head>
 <body>
@@ -143,17 +151,18 @@
     </div>
   </div>
 
-  <!-- 🌟 新增：填写状态弹窗 -->
+  <!-- 🌟 填写状态弹窗（必填） -->
   <div class="modal" id="statusModal">
     <div class="modal-content">
       <h3>填写测试情况</h3>
       <input type="hidden" id="status-ids">
+      <div class="modal-error" id="modalError"></div>
       
-      <label style="margin-top: 0;">设备状态</label>
+      <label style="margin-top: 0;">设备状态<span class="required-mark">*</span></label>
       <textarea id="status-device" rows="2" placeholder="例如：正常 / 功率下降 / 接口损坏"></textarea>
       
-      <label>耗材状态</label>
-      <textarea id="status-consumable" rows="2" placeholder="例如：正常 / 探针折断 / 需校准"></textarea>
+      <label>耗材状态<span class="required-mark">*</span></label>
+      <textarea id="status-consumable" rows="2" placeholder="例如：正常 / 探针折断 / 需校准（若无耗材填“无”）"></textarea>
 
       <div class="modal-footer">
         <button class="btn-modal-cancel" onclick="closeStatusModal()">取消</button>
@@ -177,8 +186,8 @@
       { id: 'lca-67g', name: '67G LCA(N4373E)' },
       { id: 'AWG', name: 'Keysight M8194A' },
       { id: 'lca-110g', name: '110G LCA' },
-      { id: 'edfa-1550', name: 'EDFA (1550nm)' }, // 修复了重复的 ID
-      { id: 'edfa-1620', name: 'EDFA (1620nm)' }, // 修复了重复的 ID
+      { id: 'edfa-1550', name: 'EDFA (1550nm)' },
+      { id: 'edfa-1620', name: 'EDFA (1620nm)' },
       { id: 'pdfa', name: 'PDFA(1310nm)' },
       { id: 'yoko-6370', name: 'Yokogawa 6370' },
       { id: 'yoko-6377', name: 'Yokogawa 6377' },
@@ -288,6 +297,7 @@
         el.classList.toggle('active', selectedConsumables.includes(el.dataset.id));
       });
       refreshCurrentSel();
+      updateOptions();  // ✅ 新增：耗材变化也刷新时段可用性
     }
 
     function platformName(id) {
@@ -342,6 +352,47 @@
       return isNaN(d) ? s : d.toISOString().split('T')[0];
     }
 
+    function formatDateObj(d) {
+      const year = d.getFullYear();
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    }
+
+    // 🌟 时间段是否重叠：全天与任何时段都冲突
+    function timeOverlaps(t1, t2) {
+      if (t1 === '全天' || t2 === '全天') return true;
+      return t1 === t2;
+    }
+
+    // 🌟 统一冲突检测：平台 / 设备 / 耗材任一命中即冲突
+    function findConflicts(date, time, platform, devices, consumables) {
+      return bookedData.filter(r => {
+        if (r.date !== date) return false;
+        if (!timeOverlaps(r.time, time)) return false;
+        // 1. 平台唯一性
+        if (r.platform === platform) return true;
+        // 2. 设备唯一性
+        if (devices.includes(r.device)) return true;
+        // 3. 耗材唯一性
+        if (Array.isArray(r.consumables) && r.consumables.some(c => consumables.includes(c))) return true;
+        return false;
+      });
+    }
+
+    // 🌟 判断预约记录是否已过期（用于提醒填状态）
+    function isRecordPast(r) {
+      const now = new Date();
+      const todayStr = formatDateObj(now);
+      if (r.date < todayStr) return true;
+      if (r.date > todayStr) return false;
+      if (r.time === '全天') return true;
+      const end = r.time.split('-')[1];
+      if (!end) return false;
+      const [eh, em] = end.split(':').map(Number);
+      return now.getHours() > eh || (now.getHours() === eh && now.getMinutes() >= em);
+    }
+
     async function loadBookings() {
       const listEl = document.getElementById('list');
       listEl.innerHTML = '<div class="empty">加载中...</div>';
@@ -368,15 +419,8 @@
       const sevenDaysAgo = new Date(today);
       sevenDaysAgo.setDate(today.getDate() - 7);
       
-      const format = (d) => {
-        const year = d.getFullYear();
-        const month = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        return `${year}-${month}-${day}`;
-      };
-      
-      const todayStr = format(today);
-      const sevenDaysAgoStr = format(sevenDaysAgo);
+      const todayStr = formatDateObj(today);
+      const sevenDaysAgoStr = formatDateObj(sevenDaysAgo);
 
       let displayData = [];
       let emptyText = '';
@@ -397,7 +441,7 @@
         return;
       }
 
-      // 🌟 数据聚合：按人、时间、平台合并，并聚合设备和耗材、状态
+      // 数据聚合：按人、时间、平台合并，并聚合设备和耗材、状态
       const groupedMap = {};
       displayData.forEach(r => {
         const key = `${r.platform}_${r.date}_${r.time}_${r.name}_${r.phone}`;
@@ -416,10 +460,8 @@
           };
         }
         
-        // 聚合设备
         groupedMap[key].devices.push(deviceName(r.device));
         
-        // 聚合耗材 (如果有且不重复)
         if (r.consumables && Array.isArray(r.consumables)) {
           r.consumables.forEach(c => {
             if (!groupedMap[key].consumables.includes(c)) {
@@ -428,7 +470,6 @@
           });
         }
 
-        // 提取状态信息
         if (r.deviceStatus) groupedMap[key].deviceStatus = r.deviceStatus;
         if (r.consumableStatus) groupedMap[key].consumableStatus = r.consumableStatus;
         
@@ -452,7 +493,9 @@
               <span class="count">${records.length} 条</span>
             </div>
             <div class="platform-body">
-              ${records.map(r => `
+              ${records.map(r => {
+                const pending = isRecordPast(r) && (!r.deviceStatus || !r.consumableStatus);
+                return `
                 <div class="record">
                   <div class="record-left">
                     <div class="record-row">
@@ -467,7 +510,10 @@
                     ` : ''}
                     <div class="record-row">
                       <span class="label">时间</span>
-                      <span class="value" style="color: #555; font-weight: normal;">${r.date} ${r.time}</span>
+                      <span class="value" style="color: #555; font-weight: normal;">
+                        ${r.date} ${r.time}
+                        ${pending ? '<span class="badge-pending">待填写状态</span>' : ''}
+                      </span>
                     </div>
 
                     ${(r.deviceStatus || r.consumableStatus) ? `
@@ -483,12 +529,13 @@
                     <div class="phone">${r.phone || ''}</div>
                     
                     <div class="action-btns">
-                      <button class="btn-action btn-status" onclick="openStatusModal('${r.ids.join(',')}')">填写状态</button>
+                      <button class="btn-action btn-status" onclick="openStatusModal('${r.ids.join(',')}')">${pending ? '⚠️ 填写状态（必填）' : '填写状态'}</button>
                       <button class="btn-action btn-cancel-rec" onclick="cancelBooking('${r.ids.join(',')}', '${r.name}')">取消预约</button>
                     </div>
                   </div>
                 </div>
-              `).join('')}
+                `;
+              }).join('')}
             </div>
           </div>
         `;
@@ -506,6 +553,11 @@
       document.getElementById('status-device').value = record ? (record.deviceStatus || '') : '';
       document.getElementById('status-consumable').value = record ? (record.consumableStatus || '') : '';
       
+      // 清空错误提示
+      const errEl = document.getElementById('modalError');
+      errEl.classList.remove('show');
+      errEl.textContent = '';
+      
       document.getElementById('statusModal').style.display = 'flex';
     }
 
@@ -513,15 +565,22 @@
       document.getElementById('statusModal').style.display = 'none';
     }
 
-    // 🌟 提交状态更新
+    // 🌟 提交状态更新（两个字段均必填）
     async function submitStatus() {
       const idsStr = document.getElementById('status-ids').value;
       const deviceStatus = document.getElementById('status-device').value.trim();
       const consumableStatus = document.getElementById('status-consumable').value.trim();
+      const errEl = document.getElementById('modalError');
+      
+      if (!deviceStatus || !consumableStatus) {
+        errEl.textContent = '⚠️ 设备状态和耗材状态均为必填项，请完整填写';
+        errEl.classList.add('show');
+        return;
+      }
+      errEl.classList.remove('show');
       
       const ids = idsStr.split(',');
       
-      // 批量更新内存中对应记录的字段
       ids.forEach(id => {
         const idx = bookedData.findIndex(i => i.id === id);
         if (idx >= 0) {
@@ -565,6 +624,7 @@
       }
     }
 
+    // 🌟 重写：基于平台/设备/耗材三重唯一性刷新时段可用性
     function updateOptions() {
       const d = dateInput.value;
       const sel = document.getElementById('time');
@@ -581,54 +641,29 @@
         return;
       }
 
-      const takenTimes = new Set();
-      const fullDayDevices = new Set();
-      const partialDevices = new Set();
-
-      selectedDevices.forEach(device => {
-        const records = bookedData.filter(i =>
-          i.platform === selectedPlatform && i.device === device && i.date === d
-        );
-        records.forEach(r => {
-          if (r.time === '全天') fullDayDevices.add(device);
-          else partialDevices.add(device);
-        });
-        if (records.length) takenTimes.add(device);
-      });
-
-      const anyFullDay = fullDayDevices.size > 0;
-
       Array.from(sel.options).forEach(o => {
         if (!o.value) return;
-        let dis = false, txt = o.value;
-
-        if (o.value === '全天') {
-          if (takenTimes.size > 0) { dis = true; txt = '全天（已约）'; }
+        const conflicts = findConflicts(
+          d, o.value, selectedPlatform, selectedDevices, selectedConsumables
+        );
+        if (conflicts.length > 0) {
+          o.disabled = true;
+          o.textContent = o.value + '（已被预约）';
         } else {
-          if (anyFullDay) { dis = true; txt = o.value + '（已约）'; }
-          else {
-            const conflict = selectedDevices.some(device =>
-              bookedData.some(b =>
-                b.platform === selectedPlatform && b.device === device &&
-                b.date === d && b.time === o.value
-              )
-            );
-            if (conflict) { dis = true; txt = o.value + '（已约）'; }
-          }
+          o.disabled = false;
+          o.textContent = o.value;
         }
-        o.disabled = dis;
-        o.textContent = txt;
       });
 
       const curOpt = Array.from(sel.options).find(o => o.value === cur);
       if (curOpt && curOpt.disabled) sel.value = '';
 
-      const totalRecords = bookedData.filter(i =>
-        i.platform === selectedPlatform && i.date === d && selectedDevices.includes(i.device)
-      ).length;
-
-      if (totalRecords > 0) {
-        hint.textContent = `所选设备在该日期已有 ${totalRecords} 条预约记录`;
+      // 平台在当天的预约总数提示
+      const platformRecords = bookedData.filter(i =>
+        i.platform === selectedPlatform && i.date === d
+      );
+      if (platformRecords.length > 0) {
+        hint.textContent = `平台 ${platformName(selectedPlatform)} 在该日期已有 ${platformRecords.length} 条预约记录`;
         hint.classList.add('show');
       } else {
         hint.classList.remove('show');
@@ -648,6 +683,21 @@
       if (!date || !time || !name || !phone) return showMsg('请填写完整信息', 'error');
       if (!/^1[3-9]\d{9}$/.test(phone)) return showMsg('请输入正确的手机号', 'error');
 
+      // 🌟 提交前再次检查冲突（防止页面停留期间他人预约造成并发冲突）
+      const conflicts = findConflicts(date, time, selectedPlatform, selectedDevices, selectedConsumables);
+      if (conflicts.length > 0) {
+        const parts = [];
+        const platformHit = conflicts.find(c => c.platform === selectedPlatform);
+        if (platformHit) parts.push(`平台 ${platformName(selectedPlatform)} 已被 ${platformHit.name} 预约`);
+        const deviceHit = conflicts.find(c => selectedDevices.includes(c.device));
+        if (deviceHit) parts.push(`设备「${deviceName(deviceHit.device)}」已被预约`);
+        const consumableHit = conflicts.find(c =>
+          Array.isArray(c.consumables) && c.consumables.some(x => selectedConsumables.includes(x))
+        );
+        if (consumableHit) parts.push(`耗材存在冲突`);
+        return showMsg('所选时段冲突：' + (parts.join('；') || '该时段已被预约'), 'error');
+      }
+
       btn.disabled = true;
       btn.textContent = '提交中...';
 
@@ -658,7 +708,7 @@
           body: JSON.stringify({
             platform: selectedPlatform,
             devices: selectedDevices,
-            consumables: selectedConsumables, // 提交耗材数据
+            consumables: selectedConsumables,
             date, time, name, phone, note
           })
         });
@@ -670,7 +720,6 @@
           document.getElementById('phone').value = '';
           document.getElementById('note').value = '';
           
-          // 提交后清空耗材和设备的选中状态
           selectedDevices = [];
           selectedConsumables = [];
           document.querySelectorAll('#deviceGrid .sel-btn, #consumableGrid .sel-btn').forEach(el => el.classList.remove('active'));
