@@ -112,15 +112,16 @@
     <div class="hint" id="hint"></div>
 
     <label>选择时间段</label>
+    <!-- 🌟 修复 1：给 option 加上 value 属性，防止旧版本产生的脏数据（如把"全天（已约）"存入数据库） -->
     <select id="time">
       <option value="">请选择时间段</option>
-      <option>全天</option>
-      <option>09:00-10:00</option>
-      <option>10:00-11:00</option>
-      <option>11:00-12:00</option>
-      <option>14:00-15:00</option>
-      <option>15:00-16:00</option>
-      <option>16:00-17:00</option>
+      <option value="全天">全天</option>
+      <option value="09:00-10:00">09:00-10:00</option>
+      <option value="10:00-11:00">10:00-11:00</option>
+      <option value="11:00-12:00">11:00-12:00</option>
+      <option value="14:00-15:00">14:00-15:00</option>
+      <option value="15:00-16:00">15:00-16:00</option>
+      <option value="16:00-17:00">16:00-17:00</option>
     </select>
 
     <label>姓名</label>
@@ -297,7 +298,7 @@
         el.classList.toggle('active', selectedConsumables.includes(el.dataset.id));
       });
       refreshCurrentSel();
-      updateOptions();  // ✅ 新增：耗材变化也刷新时段可用性
+      updateOptions();
     }
 
     function platformName(id) {
@@ -313,6 +314,12 @@
     function consumableName(id) {
       const c = CONSUMABLES.find(x => x.id === id);
       return c ? c.name : id;
+    }
+
+    // 🌟 修复 2：清洗历史脏数据（去除 (已被预约)、(已约) 等后缀）
+    function cleanTimeStr(timeStr) {
+      if (!timeStr) return '';
+      return timeStr.replace(/[（(]已约[）)]|[（(]已被预约[）)]/g, '').trim();
     }
 
     function refreshCurrentSel() {
@@ -359,35 +366,36 @@
       return `${year}-${month}-${day}`;
     }
 
-    // 🌟 时间段是否重叠：全天与任何时段都冲突
+    // 时间段是否重叠：全天与任何时段都冲突
     function timeOverlaps(t1, t2) {
-      if (t1 === '全天' || t2 === '全天') return true;
-      return t1 === t2;
+      const clean1 = cleanTimeStr(t1);
+      const clean2 = cleanTimeStr(t2);
+      if (clean1 === '全天' || clean2 === '全天') return true;
+      return clean1 === clean2;
     }
 
-    // 🌟 统一冲突检测：平台 / 设备 / 耗材任一命中即冲突
+    // 统一冲突检测
     function findConflicts(date, time, platform, devices, consumables) {
       return bookedData.filter(r => {
         if (r.date !== date) return false;
         if (!timeOverlaps(r.time, time)) return false;
-        // 1. 平台唯一性
         if (r.platform === platform) return true;
-        // 2. 设备唯一性
         if (devices.includes(r.device)) return true;
-        // 3. 耗材唯一性
         if (Array.isArray(r.consumables) && r.consumables.some(c => consumables.includes(c))) return true;
         return false;
       });
     }
 
-    // 🌟 判断预约记录是否已过期（用于提醒填状态）
+    // 判断预约记录是否已过期（用于提醒填状态）
     function isRecordPast(r) {
       const now = new Date();
       const todayStr = formatDateObj(now);
       if (r.date < todayStr) return true;
       if (r.date > todayStr) return false;
-      if (r.time === '全天') return true;
-      const end = r.time.split('-')[1];
+      
+      const cleanTime = cleanTimeStr(r.time);
+      if (cleanTime === '全天') return true;
+      const end = cleanTime.split('-')[1];
       if (!end) return false;
       const [eh, em] = end.split(':').map(Number);
       return now.getHours() > eh || (now.getHours() === eh && now.getMinutes() >= em);
@@ -400,7 +408,12 @@
         const res = await fetch(API_URL);
         const data = await res.json();
         const safeData = Array.isArray(data) ? data : [];
-        bookedData = safeData.map(i => ({ ...i, date: formatDate(i.date) }));
+        // 清洗所有拉取到的数据
+        bookedData = safeData.map(i => ({ 
+          ...i, 
+          date: formatDate(i.date),
+          time: cleanTimeStr(i.time) // 🌟 清洗时间字段
+        }));
         renderList();
         updateOptions();
       } catch (e) {
@@ -441,7 +454,6 @@
         return;
       }
 
-      // 数据聚合：按人、时间、平台合并，并聚合设备和耗材、状态
       const groupedMap = {};
       displayData.forEach(r => {
         const key = `${r.platform}_${r.date}_${r.time}_${r.name}_${r.phone}`;
@@ -461,7 +473,6 @@
         }
         
         groupedMap[key].devices.push(deviceName(r.device));
-        
         if (r.consumables && Array.isArray(r.consumables)) {
           r.consumables.forEach(c => {
             if (!groupedMap[key].consumables.includes(c)) {
@@ -469,10 +480,8 @@
             }
           });
         }
-
         if (r.deviceStatus) groupedMap[key].deviceStatus = r.deviceStatus;
         if (r.consumableStatus) groupedMap[key].consumableStatus = r.consumableStatus;
-        
         groupedMap[key].ids.push(r.id);
       });
       
@@ -544,7 +553,6 @@
       listEl.innerHTML = html;
     }
 
-    // 🌟 打开状态弹窗
     function openStatusModal(idsStr) {
       const firstId = idsStr.split(',')[0];
       const record = bookedData.find(i => i.id === firstId);
@@ -553,7 +561,6 @@
       document.getElementById('status-device').value = record ? (record.deviceStatus || '') : '';
       document.getElementById('status-consumable').value = record ? (record.consumableStatus || '') : '';
       
-      // 清空错误提示
       const errEl = document.getElementById('modalError');
       errEl.classList.remove('show');
       errEl.textContent = '';
@@ -565,7 +572,6 @@
       document.getElementById('statusModal').style.display = 'none';
     }
 
-    // 🌟 提交状态更新（两个字段均必填）
     async function submitStatus() {
       const idsStr = document.getElementById('status-ids').value;
       const deviceStatus = document.getElementById('status-device').value.trim();
@@ -624,7 +630,7 @@
       }
     }
 
-    // 🌟 重写：基于平台/设备/耗材三重唯一性刷新时段可用性
+    // 🌟 修复 3：重写 updateOptions，彻底防止文本叠加，并在 hint 中明确提示冲突原因
     function updateOptions() {
       const d = dateInput.value;
       const sel = document.getElementById('time');
@@ -635,11 +641,14 @@
         Array.from(sel.options).forEach(o => {
           if (!o.value) return;
           o.disabled = false;
-          o.textContent = o.value;
+          o.textContent = o.value; // 重置为干净的原始文本
         });
         hint.classList.remove('show');
         return;
       }
+
+      let hasAnyConflict = false;
+      let conflictReason = '';
 
       Array.from(sel.options).forEach(o => {
         if (!o.value) return;
@@ -648,7 +657,14 @@
         );
         if (conflicts.length > 0) {
           o.disabled = true;
-          o.textContent = o.value + '（已被预约）';
+          o.textContent = o.value + '（已被预约）'; // 始终基于 o.value 拼接，不会无限叠加
+          hasAnyConflict = true;
+          
+          if (!conflictReason) {
+            if (conflicts.some(c => c.platform === selectedPlatform)) conflictReason = '平台已被占用';
+            else if (conflicts.some(c => selectedDevices.includes(c.device))) conflictReason = '所选设备已被占用';
+            else if (conflicts.some(c => Array.isArray(c.consumables) && c.consumables.some(x => selectedConsumables.includes(x)))) conflictReason = '所选耗材已被占用';
+          }
         } else {
           o.disabled = false;
           o.textContent = o.value;
@@ -658,12 +674,9 @@
       const curOpt = Array.from(sel.options).find(o => o.value === cur);
       if (curOpt && curOpt.disabled) sel.value = '';
 
-      // 平台在当天的预约总数提示
-      const platformRecords = bookedData.filter(i =>
-        i.platform === selectedPlatform && i.date === d
-      );
-      if (platformRecords.length > 0) {
-        hint.textContent = `平台 ${platformName(selectedPlatform)} 在该日期已有 ${platformRecords.length} 条预约记录`;
+      const platformRecords = bookedData.filter(i => i.platform === selectedPlatform && i.date === d);
+      if (platformRecords.length > 0 || hasAnyConflict) {
+        hint.innerHTML = `⚠️ ${d} 的平台/设备/耗材存在占用记录（${conflictReason || '部分时段冲突'}），已被占用的时段无法选择。`;
         hint.classList.add('show');
       } else {
         hint.classList.remove('show');
@@ -683,7 +696,6 @@
       if (!date || !time || !name || !phone) return showMsg('请填写完整信息', 'error');
       if (!/^1[3-9]\d{9}$/.test(phone)) return showMsg('请输入正确的手机号', 'error');
 
-      // 🌟 提交前再次检查冲突（防止页面停留期间他人预约造成并发冲突）
       const conflicts = findConflicts(date, time, selectedPlatform, selectedDevices, selectedConsumables);
       if (conflicts.length > 0) {
         const parts = [];
