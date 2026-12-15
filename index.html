@@ -597,8 +597,8 @@ async function submitStatus() {
   submitBtn.textContent = '保存中...';
 
   try {
-    // ✅ 改为调用专用状态更新接口，只传 ids + 状态字段
-    const res = await fetch(`${API_URL}/status`, {
+    // ✅ 调用同一个 /api/bookings 接口，通过 PUT 请求传递 ids 和状态
+    const res = await fetch(API_URL, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids, deviceStatus, consumableStatus })
@@ -613,7 +613,7 @@ async function submitStatus() {
       throw new Error(msg);
     }
 
-    // 更新本地缓存
+    // 同步更新本地缓存
     ids.forEach(id => {
       const idx = bookedData.findIndex(i => String(i.id) === String(id));
       if (idx >= 0) {
