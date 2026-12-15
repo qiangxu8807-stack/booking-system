@@ -573,79 +573,78 @@
     }
 
     async function submitStatus() {
-  const idsStr = document.getElementById('status-ids').value;
-  const deviceStatus = document.getElementById('status-device').value.trim();
-  const consumableStatus = document.getElementById('status-consumable').value.trim();
-  const errEl = document.getElementById('modalError');
-  const submitBtn = document.querySelector('#statusModal .btn-modal-submit');
+      const idsStr = document.getElementById('status-ids').value;
+      const deviceStatus = document.getElementById('status-device').value.trim();
+      const consumableStatus = document.getElementById('status-consumable').value.trim();
+      const errEl = document.getElementById('modalError');
+      const submitBtn = document.querySelector('#statusModal .btn-modal-submit');
 
-  if (!deviceStatus || !consumableStatus) {
-    errEl.textContent = '⚠️ 设备状态和耗材状态均为必填项，请完整填写';
-    errEl.classList.add('show');
-    return;
-  }
-  errEl.classList.remove('show');
+      console.log('点击保存状态', { idsStr, deviceStatus, consumableStatus });
 
-  const ids = idsStr.split(',').map(s => s.trim()).filter(Boolean);
-  if (!ids.length) {
-    errEl.textContent = '⚠️ 未找到预约记录 ID，请刷新页面重试';
-    errEl.classList.add('show');
-    return;
-  }
+      if (!deviceStatus || !consumableStatus) {
+        errEl.textContent = '⚠️ 设备状态和耗材状态均为必填项，请完整填写';
+        errEl.classList.add('show');
+        return;
+      }
+      errEl.classList.remove('show');
 
-  submitBtn.disabled = true;
-  submitBtn.textContent = '保存中...';
+      const ids = idsStr.split(',').map(s => s.trim()).filter(Boolean);
+      if (!ids.length) {
+        errEl.textContent = '⚠️ 未找到预约记录 ID，请刷新页面重试';
+        errEl.classList.add('show');
+        return;
+      }
 
-  // 给 fetch 加超时，防止一直挂起
-  const fetchWithTimeout = (url, options = {}, timeout = 8000) => {
-    return Promise.race([
-      fetch(url, options),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('请求超时（8秒）')), timeout)
-      )
-    ]);
-  };
+      submitBtn.disabled = true;
+      submitBtn.textContent = '保存中...';
 
-  try {
-    // 逐条更新，避免全量 PUT 导致 504
-    for (const id of ids) {
-      const res = await fetchWithTimeout(`${API_URL}/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceStatus, consumableStatus })
+      // 1. 先更新本地 bookedData（这样即使后端失败，重新渲染也能看到）
+      ids.forEach(id => {
+        const idx = bookedData.findIndex(i => String(i.id) === String(id));
+        if (idx >= 0) {
+          bookedData[idx].deviceStatus = deviceStatus;
+          bookedData[idx].consumableStatus = consumableStatus;
+        }
       });
 
-      if (!res.ok) {
-        let msg = `HTTP ${res.status}`;
-        try {
-          const data = await res.json();
-          msg += `：${data.message || JSON.stringify(data)}`;
-        } catch (_) {}
-        throw new Error(msg);
+      // 2. 用 AbortController 强制 5 秒超时，避免 504 卡死
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+
+      try {
+        console.log('开始发送 PUT 请求...');
+        const res = await fetch(API_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bookedData),
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+
+        console.log('后端响应状态:', res.status);
+        if (!res.ok) throw new Error(`后端返回 ${res.status}`);
+
+        closeStatusModal();
+        showMsg('状态已更新成功', 'success');
+        await loadBookings();
+
+      } catch (e) {
+        clearTimeout(timeoutId);
+        console.error('保存失败:', e);
+
+        if (e.name === 'AbortError') {
+          // 超时了，但仍然关闭弹窗并刷新，避免死循环504
+          closeStatusModal();
+          showMsg('保存超时，请稍后刷新查看是否已保存', 'error');
+        } else {
+          errEl.textContent = `⚠️ 保存失败：${e.message}`;
+          errEl.classList.add('show');
+        }
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '保存状态';
       }
     }
-
-    // 同步更新本地缓存，避免必须等 reload
-    ids.forEach(id => {
-      const idx = bookedData.findIndex(i => String(i.id) === String(id));
-      if (idx >= 0) {
-        bookedData[idx].deviceStatus = deviceStatus;
-        bookedData[idx].consumableStatus = consumableStatus;
-      }
-    });
-
-    closeStatusModal();
-    showMsg('状态已更新成功', 'success');
-    await loadBookings();
-  } catch (e) {
-    console.error('保存状态失败:', e);
-    errEl.textContent = `⚠️ 保存失败：${e.message || '网络错误'}`;
-    errEl.classList.add('show');
-  } finally {
-    submitBtn.disabled = false;
-    submitBtn.textContent = '保存状态';
-  }
-}
     async function cancelBooking(idsStr, name) {
       if (!confirm(`确定要取消【${name}】的这条预约（包含多台设备）吗？`)) return;
 
